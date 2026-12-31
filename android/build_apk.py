@@ -27,6 +27,7 @@ KEYS = Path(os.environ.get('APK_KEYS') or (Path(HOME.anchor) if os.name == 'nt' 
 def assets(to: Path) -> None:
     """アプリに入れる画面の部品"""
     shutil.copytree(APP / 'www', to / 'www')
+    shutil.copyfile(HOME.parent / 'web/merge.js', to / 'www/merge.js')     # 記録の合わせ方は、PC 版と同じものを使う
 
 
 def run(*command) -> str:

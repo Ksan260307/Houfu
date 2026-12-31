@@ -28,6 +28,7 @@ class Store {
     fs.mkdirSync(dir, { recursive: true });
     this.notice = '';
     this.by = this.before = '';                                      // 最後に保存した画面と、その画面が持っていた版
+    this.took = new Map();                                           // 画面ごとの、最後に受け取った保存の番号
     this.load();
   }
   load() {
@@ -46,17 +47,18 @@ class Store {
   set(state) { this.state = state; this.text = JSON.stringify(state); this.rev = mark(this.text); }
 
   /** 画面が持っている版（rev）が今の版と同じ時だけ書く。違えば false。
-      by は画面ごとの名札。返事だけ届かなかった保存のやり直しと、ほかの画面がたまたま同じ操作をした保存とを見分ける */
-  save(raw, rev, by = '') {
+      by は画面ごとの名札。返事だけ届かなかった保存のやり直しと、ほかの画面がたまたま同じ操作をした保存とを見分ける。
+      no は保存の番号。返事が届かなかった画面は、took を見て、届いていたかを知る */
+  save(raw, rev, by = '', no = '') {
     const state = Core.cleanState(raw, today()), text = JSON.stringify(state), same = mark(text) === this.rev;
     const again = by && by === this.by && rev === this.before;             // 前の保存の返事を受け取っていない画面から
     if (rev !== this.rev && !again && !(same && !this.by)) return false;
-    Object.assign(this, { by, before: rev });
-    if (same) return true;
+    const done = () => { Object.assign(this, { by, before: rev }); this.took.delete(by); if (by && no) this.took.set(by, no); if (this.took.size > 100) this.took.delete(this.took.keys().next().value); return true; };
+    if (same) return done();
     if (fs.existsSync(this.file)) { this.daily(); fs.copyFileSync(this.file, this.old); }
     writeFile(this.file, text);
     this.set(state);
-    return true;
+    return done();
   }
   /** その日の最初の保存の前に、前の日までの分を残す */
   daily() {

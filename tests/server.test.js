@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const { createHash, createHmac, randomBytes } = require('node:crypto');
 const path = require('node:path');
 const Core = require('../web/core.js');
 const { serve, until, good } = require('./lib.js');
@@ -156,6 +157,34 @@ test('よそのページや、合言葉のないスマホは通さない', async
     assert.equal((await phone('/api/start', { headers: { Cookie } })).status, 401, '作り直すと、前のスマホは使えない');
     await s.call('POST', '/api/phone', { on: false });
     await assert.rejects(phone('/'));
+  } finally { await s.close(); }
+});
+
+test('スマホのアプリは、合言葉を送らずに持っていることだけを示して、記録をやりとりする', async () => {
+  const s = await serve({ lan: async () => '127.0.0.2' }), it = id => Core.newItem(Core.cleanSpec(good(), TODAY).spec, id, [], TODAY, id);
+  const phone = (p, o = {}) => raw(s.port, '127.0.0.2', { path: p, ...o, headers: { Host: '127.0.0.2:' + s.port, 'Content-Type': 'application/json', ...o.headers } });
+  try {
+    const { key, at } = (await s.call('POST', '/api/pair', {})).body, seal = (...w) => createHmac('sha256', key).update(w.join('\n')).digest('hex'), hash = t => createHash('sha256').update(t).digest('hex');
+    assert.equal(at, '127.0.0.2:' + s.port);
+    const hello = async () => { const ask = randomBytes(16).toString('hex'), r = JSON.parse((await phone('/api/hello?ask=' + ask)).text); assert.equal(r.proof, seal('pc', ask, r.turn), '本物の PC'); return r.turn; };
+    const app = async (o, turn, sent = JSON.stringify(o)) => { turn ||= await hello(); const r = await phone('/api/app', { method: 'POST', body: sent, headers: { 'X-Houfu-App': turn + '.' + seal('app', turn, hash(JSON.stringify(o))) } }); if (r.status !== 401) assert.equal(r.headers['x-houfu-proof'], seal('answer', turn, hash(r.text))); return { status: r.status, body: JSON.parse(r.text), turn }; };
+    s.app.store.save({ items: [it('a')] }, s.app.store.rev);
+    const first = await app({ rev: '', me: 'm1' }); assert.equal(first.status, 200); assert.deepEqual(first.body.state.items.map(i => i.id), ['a']); assert.equal(first.body.got, ''); assert.equal(first.body.at, at);
+    assert.equal((await app({ rev: '' }, first.turn)).status, 401, '同じ整理券は2度使えない');
+    assert.equal((await app({ rev: '' }, null, '{"rev":"x"}')).status, 401, '途中で書きかえたもの'); assert.equal((await app({ rev: '' }, 'f'.repeat(32))).status, 401);
+    assert.equal((await phone('/api/app', { method: 'POST', body: '{}' })).status, 401); assert.equal((await phone('/api/hello?ask=x')).status, 400); assert.equal((await phone('/api/pair', { method: 'POST', body: '{}' })).status, 401);
+    const saved = await app({ rev: first.body.rev, me: 'm1', no: 'n1', state: { items: [it('a'), it('b')] } }); assert.equal(saved.status, 200); assert.equal(saved.body.rev, s.app.store.rev);
+    const same = await app({ rev: saved.body.rev, me: 'm1' }); assert.equal(same.body.state, undefined); assert.equal(same.body.got, 'n1', '届いた保存の番号'); assert.equal((await app({ rev: '', me: 'm2' })).body.got, '');
+    const late = await app({ rev: first.body.rev, me: 'm2', no: 'n2', state: { items: [] } }); assert.equal(late.status, 409); assert.equal(late.body.state.items.length, 2); assert.equal(s.app.store.state.items.length, 2);
+    await s.call('POST', '/api/phone', { renew: true }); assert.equal((await app({ rev: '' }, 'a'.repeat(32))).status, 401, '合言葉を作り直すと、前のアプリは使えない');
+  } finally { await s.close(); }
+});
+
+test('家の Wi-Fi の番地が変わったら、窓口を開き直す', async () => {
+  let at = ''; const s = await serve({ lan: async () => at });
+  try {
+    assert.match((await s.call('POST', '/api/pair', {})).body.error, /Wi-Fi/); at = '127.0.0.2'; const [one, two] = await Promise.all([s.call('POST', '/api/pair', {}), s.call('GET', '/api/phone')]);
+    assert.equal(one.body.at, '127.0.0.2:' + s.port); assert(!one.body.error); assert.equal(two.body.on, true); assert(!two.body.error); at = '127.0.0.3'; assert.equal((await s.call('POST', '/api/pair', {})).body.at, '127.0.0.3:' + s.port);
   } finally { await s.close(); }
 });
 

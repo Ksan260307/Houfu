@@ -75,15 +75,35 @@ test('画面を閉じても続き、開き直すとできあがりを受け取�
   b.click('はじめから作り直してもらう'); await b.see('画面を作れませんでした'); await b.close(); await s.close();
 });
 
-test('2つの画面で使っても、あとから来た変更で消さない。つながらない間は待って保存する', async () => {
+test('2つの画面で使っても、両方の分が残る。つながらない間は待って保存する', async () => {
   const s = await serve(), a = await open({ server: s, items: [item(good())] }), b = await open({ server: s });
   a.click('駅前で').cbtn('実際に案内', '＋1'); assert.equal((await a.data()).helped.log[day(0)], 1);
-  b.click('駅前で').cbtn('実際に案内', '＋1'); await b.see('読み込み直しました'); assert(b.card('実際に案内').textContent.includes('1'));
-  b.cbtn('実際に案内', '＋1'); assert.equal((await b.data()).helped.log[day(0)], 2);
+  b.click('駅前で').cbtn('実際に案内', '＋1'); await until(async () => (await b.data()).helped.log[day(0)] === 2, '両方の「＋1」'); assert(b.card('実際に案内').textContent.includes('2'));
   a.w.document.dispatchEvent(new a.w.Event('visibilitychange')); await until(() => a.card('実際に案内').textContent.includes('2'), 'ほかの画面の変更が届く');
   a.down(true); a.cbtn('実際に案内', '＋1'); await a.see('つながったら保存します'); assert.equal((await a.data()).helped.log[day(0)], 2);
   a.down(false); await until(async () => (await a.data()).helped.log[day(0)] === 3, 'つながってからの保存'); assert.equal(a.d.getElementById('net').textContent, '');
   await a.close(); await b.close(); await s.close();
+});
+
+test('返事だけ届かなかった保存を、二重に数えない。文字を打っている間に届いた変更でも、打った文は残る', async () => {
+  const diary = { id: 'diary', type: 'journal', title: '日記', cfg: {} }, spec = good(); spec.parts.push(diary);
+  const s = await serve(), a = await open({ server: s, items: [item(spec)] }), other = async fn => { const { body } = await s.call('GET', '/api/sync?rev='); fn(body.state.items[0]); assert.equal((await s.call('PUT', '/api/state', { rev: body.rev, by: 'other', state: body.state })).status, 200); };
+  a.click('駅前で'); a.lose(1); a.cbtn('実際に案内', '＋1'); await until(() => s.app.store.state.items[0].data.helped.log[day(0)] === 1, 'PC には届いた');
+  await other(it => { it.data.helped.log[day(0)] += 1; });
+  await until(async () => a.card('実際に案内').textContent.includes('2') && !a.d.getElementById('net').textContent, 'つながり直す'); await sleep(50); assert.equal((await a.data()).helped.log[day(0)], 2);
+  const box = a.card('日記').querySelector('textarea'); box.focus(); a.type(box, '打っている途中');
+  await other(it => { it.data.diary.entries.push({ t: day(0), q: '', a: 'ほかの画面' }); });
+  a.w.document.dispatchEvent(new a.w.Event('visibilitychange')); await sleep(150); assert.equal(a.card('日記').querySelector('textarea'), box, '打っている間は描き直さない');
+  [...a.card('日記').querySelectorAll('button')].find(b => /残す/.test(b.textContent)).click();
+  assert.deepEqual((await a.data()).diary.entries.map(e => e.a), ['ほかの画面', '打っている途中']);
+  await a.close(); await s.close();
+});
+
+test('スマホのアプリとつなぐ：合言葉と番地の入ったリンクを出す', async () => {
+  const s = await serve({ lan: async () => '127.0.0.2' }), a = await open({ server: s, items: [item(good())], agent: 'Mozilla/5.0 (Linux; Android 14) Chrome/130' });
+  a.click('メニュー').click('スマホのアプリとつなぐ'); const link = await until(() => a.d.querySelector('a.btn'), 'リンク');
+  assert.equal(link.getAttribute('href'), 'houfu://pair?k=' + s.app.phone.key + '&at=127.0.0.2:' + s.port); assert.equal(s.app.phone.on, true);
+  await a.close(); const pc = await open({ server: s }); pc.click('メニュー'); assert.equal(pc.find('アプリとつなぐ').length, 0); await pc.close(); await s.close();
 });
 
 test('スマホで使う：QR コードを出し、読み取ったスマホには PC だけの操作を出さない', async () => {

@@ -37,19 +37,21 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 画面は assets/www の HTML。ここは WebView を1枚置き、保存・コピー・共有・ファイルの橋渡しだけをする。
- * 外との通信はしない（INTERNET の許可がない。assets 以外の読み込みも全部断る）。
+ * 画面は assets/www の HTML。ここは WebView を1枚置き、保存・コピー・共有・ファイル・PC との同期の橋渡しだけをする。
+ * 画面は外を読みに行けない（assets 以外の読み込みは全部断る）。通信するのは Pc.java だけで、相手はつないだ PC だけ。
  */
 public class MainActivity extends Activity {
   static final String HOST = "appassets.androidplatform.net";
   static final String HOME = "https://" + HOST + "/index.html";
   static final String CLAUDE = "com.anthropic.claude";
   static final int EXPORT = 1, IMPORT = 2, MAX_TEXT = 200000, MAX_FILE = 8 * 1024 * 1024;
-  static final String[] FILES = {"index.html", "style.css", "core.js", "local.js", "parts.js", "app.js"};
+  static final String[] FILES = {"index.html", "style.css", "core.js", "local.js", "parts.js", "merge.js", "sync.js", "app.js"};
 
   private WebView web;
   private boolean ready, mainBad;
@@ -57,6 +59,7 @@ public class MainActivity extends Activity {
   private final List<String[]> queue = new ArrayList<String[]>();
   private final Handler ui = new Handler(Looper.getMainLooper());
   private final Object fileLock = new Object();
+  private final ExecutorService line = Executors.newSingleThreadExecutor();
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
@@ -82,9 +85,16 @@ public class MainActivity extends Activity {
     take(i);
   }
 
-  /** ほかのアプリから「共有」で届いた文を画面へ渡す */
+  /** ほかのアプリから「共有」で届いた文や、PC の「抱負」のページの「アプリを開いてつなぐ」を画面へ渡す */
   private void take(Intent i) {
-    if (i == null || !Intent.ACTION_SEND.equals(i.getAction()) || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+    if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+    if (Intent.ACTION_VIEW.equals(i.getAction())) {
+      Uri u = i.getData();
+      setIntent(new Intent(this, MainActivity.class));
+      if (u != null && "houfu".equals(u.getScheme()) && u.isHierarchical()) tell("pair", wanted(u.getQueryParameter("k"), u.getQueryParameter("at")));
+      return;
+    }
+    if (!Intent.ACTION_SEND.equals(i.getAction())) return;
     CharSequence t = null;
     try { t = i.getCharSequenceExtra(Intent.EXTRA_TEXT); } catch (RuntimeException e) { /* 読めない形は無視する */ }
     setIntent(new Intent(this, MainActivity.class));
@@ -93,7 +103,7 @@ public class MainActivity extends Activity {
 
   @Override protected void onResume() { super.onResume(); web.onResume(); tell("resume", ""); }
   @Override protected void onPause() { web.onPause(); super.onPause(); }
-  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); if (web != null) { web.removeJavascriptInterface("Native"); web.destroy(); } super.onDestroy(); }
+  @Override protected void onDestroy() { line.shutdownNow(); ui.removeCallbacksAndMessages(null); if (web != null) { web.removeJavascriptInterface("Native"); web.destroy(); } super.onDestroy(); }
 
   // クリップボードは、画面が手前に来てからでないと読めない（Android 10 以降）
   @Override public void onWindowFocusChanged(boolean has) {
@@ -117,6 +127,26 @@ public class MainActivity extends Activity {
   }
   static String quote(String s) { return JSONObject.quote(s).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"); }
   static String cut(CharSequence s) { return s.length() > MAX_TEXT ? s.subSequence(0, MAX_TEXT).toString() : s.toString(); }
+
+  // ───────── PC との同期 ─────────
+  private SharedPreferences pc() { return getSharedPreferences("pc", MODE_PRIVATE); }
+  private static List<String> places(String s) {
+    List<String> r = new ArrayList<String>();
+    for (String p : (s == null ? "" : s).split(",")) { String c = Pc.clean(p); if (c.length() > 0 && !r.contains(c) && r.size() < 6) r.add(c); }
+    return r;
+  }
+  private static String join(List<String> list) { StringBuilder s = new StringBuilder(); for (String p : list) s.append(s.length() > 0 ? "," : "").append(p); return s.toString(); }
+  /** つなぐ相手として使える形なら、画面でたずねるための文にする。だれでもこのリンクを作れるので、すぐにはつながない */
+  private static String wanted(String k, String at) {
+    List<String> p = places(at);
+    if (k == null || !k.matches("[\\w-]{20,64}") || p.isEmpty()) return "";
+    try { return new JSONObject().put("k", k).put("at", join(p)).toString(); } catch (org.json.JSONException e) { return ""; }
+  }
+  /** 通じた番地と、PC が教えてくれた今の番地を、次から先にためす */
+  private void remember(String key, String place, String now) {
+    if (!key.equals(pc().getString("k", ""))) return;                  // 待っている間に、つなぐのをやめた
+    pc().edit().putString("at", join(places(place + "," + now + "," + pc().getString("at", "")))).apply();
+  }
 
   // ───────── クリップボード ─────────
   private ClipboardManager clip() { return (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE); }
@@ -263,6 +293,31 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void importFile() { ui.post(new Runnable() { public void run() { start(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), IMPORT); } }); }
     private void start(Intent i, int code) {
       try { startActivityForResult(i.addCategory(Intent.CATEGORY_OPENABLE), code); } catch (ActivityNotFoundException e) { tell("toast", "ファイルを選ぶ画面を開けませんでした"); }
+    }
+    @JavascriptInterface public boolean paired() { return pc().getString("k", "").length() > 0; }
+    /** 画面で「つなぐ」を押した時。前とは別の相手なら true。k が空なら、つなぐのをやめる */
+    @JavascriptInterface public boolean pair(String k, String at) {
+      if (k.length() == 0) { pc().edit().clear().apply(); return true; }
+      if (wanted(k, at).length() == 0) return false;
+      boolean other = !k.equals(pc().getString("k", ""));
+      pc().edit().putString("k", k).putString("at", join(places(other ? at : at + "," + pc().getString("at", "")))).apply();
+      return other;
+    }
+    /** PC に頼み、返事を App.native('answer', …) で返す */
+    @JavascriptInterface public void ask(final String id, final String body) {
+      final String key = pc().getString("k", "");
+      line.execute(new Runnable() { public void run() {
+        JSONObject r = new JSONObject();
+        try {
+          r.put("id", id);
+          try {
+            Pc.Reply a = Pc.ask(places(pc().getString("at", "")), key, body);
+            remember(key, a.place, new JSONObject(a.text).optString("at"));
+            r.put("status", a.status).put("text", a.text);
+          } catch (Pc.Trouble e) { r.put("kind", e.kind); }
+        } catch (org.json.JSONException e) { try { r.put("kind", "away"); } catch (org.json.JSONException never) { return; } }
+        tell("answer", r.toString());
+      } });
     }
     @JavascriptInterface public String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; } }
   }

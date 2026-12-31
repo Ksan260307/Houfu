@@ -14,15 +14,18 @@ async function open(o = {}) {
   const errs = [], vc = new VirtualConsole().on('jsdomError', e => errs.push(e)).on('error', e => errs.push(e));
   const dom = new JSDOM(fs.readFileSync(path.join(WEB, 'index.html'), 'utf8').replace(/<script.*<\/script>/g, ''), { runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc, url: s.base + '/' + (o.hash || '') });
   const w = dom.window, d = w.document;
-  let off = o.shift || 0, flying = 0, down = false;
+  let off = o.shift || 0, flying = 0, down = false, lose = 0;
+  if (o.agent) Object.defineProperty(w.navigator, 'userAgent', { value: o.agent });
   Object.assign(w, { __errs: errs, __off: () => off, scrollTo() {}, confirm: () => true });
   w.eval('(function(){var R=Date;function D(){var a=[].slice.call(arguments);return a.length?new (Function.prototype.bind.apply(R,[null].concat(a)))():new R(R.now()+__off())}D.prototype=R.prototype;D.UTC=R.UTC;D.parse=R.parse;D.now=function(){return R.now()+__off()};window.Date=D})()');
-  w.fetch = async (u, x) => { if (down) throw new TypeError('fetch failed'); const change = x.method !== 'GET'; if (change) flying++; try { return await fetch(s.base + u, { method: x.method, headers: x.headers, body: x.body }); } finally { if (change) flying--; } };
+  w.fetch = async (u, x) => { if (down) throw new TypeError('fetch failed'); const change = x.method !== 'GET'; if (change) flying++; try { const r = await fetch(s.base + u, { method: x.method, headers: x.headers, body: x.body }); if (change && lose > 0) { lose--; throw new TypeError('fetch failed'); } return r; } finally { if (change) flying--; } };
   const opened = [];
   w.URL.createObjectURL = b => { opened.push(b); return 'blob:x'; }; w.URL.revokeObjectURL = () => {}; w.HTMLAnchorElement.prototype.click = function () { opened.push(this.download); };
-  for (const f of ['core.js', 'local.js', 'parts.js', 'link.js', 'app.js']) w.eval(fs.readFileSync(path.join(WEB, f), 'utf8').replace(/^var (Core|Local|Parts|Link|App) =/m, 'window.$1 ='));
+  for (const f of ['core.js', 'local.js', 'parts.js', 'merge.js', 'link.js', 'app.js']) w.eval(fs.readFileSync(path.join(WEB, f), 'utf8').replace(/^var (Core|Local|Parts|Merge|Link|App) =/m, 'window.$1 ='));
   const a = {
     s, w, d, errs, opened, clock: { add(ms) { off += ms; } }, down(v) { down = v; },
+    /** 次の n 回の保存は、PC には届くが返事が来ない */
+    lose(n) { lose = n; },
     text: () => d.body.textContent, toast: () => d.getElementById('toast').textContent,
     find: t => [...d.querySelectorAll('button')].filter(b => !b.closest('[inert]') && ((b.getAttribute('aria-label') || '').includes(t) || b.textContent.includes(t))),
     click(t, i = 0) { const b = typeof t === 'string' ? a.find(t)[i] : t; if (!b) throw new Error('ボタンがない: ' + t + ' / ' + d.body.textContent.slice(0, 400)); if (b.disabled) throw new Error('押せない: ' + t); b.click(); return a; },

@@ -2,7 +2,7 @@
 var App = (function () {
   'use strict';
   var ME = Math.random().toString(36).slice(2) + Date.now().toString(36);  // この画面の名札。だれの保存かをサーバーが見分ける
-  var S, rev = '', dirty = false, saving = false, waiting = [], job = null, jobNo = 0, starting = false, quit = false, claude = null, local = false, version = '';
+  var S, base = null, tries = [], turn = 0, rev = '', dirty = false, saving = false, waiting = [], job = null, jobNo = 0, starting = false, quit = false, claude = null, local = false, version = '';
   var root, view = { name: 'home' }, stack = [], drafts = {}, ui = {}, toastT, last = '', fresh = false, sheet = null, stale = false, audio = null, syncT;
   var EX = ['英語で道案内できるようになる', '30万円ためる', '週3回体を動かす', '寝る前のスマホをやめる', 'おばあちゃんに毎週電話する', '自分の本を1冊書く'];
 
@@ -12,9 +12,14 @@ var App = (function () {
   function push() {
     if (saving || !dirty) return;
     saving = true; dirty = false;
-    Link.call('PUT', 'state', { state: S, rev: rev, by: ME }).then(function (r) { saving = false; rev = r.rev; net(''); if (dirty) push(); else flush(); }, function (e) {
+    var now = { no: String(++turn), state: Merge.copy(S) };
+    tries = tries.slice(-20).concat(now);                            // 返事だけ届かなかった時に、どこまで保存されたかを見分ける
+    Link.call('PUT', 'state', { state: now.state, rev: rev, by: ME, no: now.no }).then(function (r) { saving = false; tries = []; base = now.state; rev = r.rev; net(''); if (dirty) push(); else flush(); }, function (e) {
       saving = false;
-      if (e.code === 'conflict') { dirty = false; flush(); adopt(e.data); toast('ほかの画面で先に変わっていたので、読み込み直しました。もう一度お願いします'); return; }
+      if (e.code === 'conflict') {                                   // ほかの画面で先に変わっていた。両方の分を合わせて、もう一度預ける
+        tries.forEach(function (x) { if (x.no === e.data.got) base = x.state; });
+        tries = []; adopt(e.data); save(); return;
+      }
       dirty = true; net(e.message + '。つながったら保存します'); setTimeout(push, 3000);
     });
   }
@@ -24,15 +29,19 @@ var App = (function () {
   function typing() { var a = document.activeElement; return !!sheet || !!(a && /^(INPUT|TEXTAREA)$/.test(a.tagName)); }
   function redraw() { if (typing()) stale = true; else draw(); }
   function adopt(r) {
-    if (r.state) { S = Core.cleanState(r.state, today()); awake(); }
-    rev = r.rev; setJob(r.job); redraw();
+    take(r); setJob(r.job); redraw();
+  }
+  /** サーバーの中身を取り入れる。手元でまだ預けていない分は残す */
+  function take(r) {
+    if (r.state) { var t = Core.cleanState(r.state, today()); Merge.into(S, Merge.states(base, S, t, today())); base = t; awake(); }
+    rev = r.rev;
   }
   /** ほかの画面（スマホと PC）での変更と、画面づくりの進みぐあいを見に行く */
   function sync() {
     clearTimeout(syncT);
     var at = rev, no = jobNo;
     Link.call('GET', 'sync?rev=' + rev).then(function (r) {
-      if (!dirty && !saving) { net(''); if (r.state && at === rev) { S = Core.cleanState(r.state, today()); rev = r.rev; awake(); redraw(); } }
+      if (!dirty && !saving) { net(''); if (r.state && at === rev) { take(r); redraw(); } }
       if (no === jobNo) setJob(r.job);                              // 待っている間に頼んだりやめたりしていたら、古い知らせ
     }, function (e) { net(e.message); }).then(function () { syncT = setTimeout(sync, busy() ? 700 : document.hidden ? 30000 : 5000); });
   }
@@ -103,7 +112,7 @@ var App = (function () {
       var d = new Date(), j = job;
       if (!S.items.length && !j) return h('main', { 'class': 'welcome' }, h('div', { 'class': 'sun', 'aria-hidden': 'true' }), h('h1', {}, '抱負を書くと、', h('br'), 'かなえる道具ができる。'),
         h('p', {}, 'カード、メーター、タイマー、計算機。あなたの抱負に合う部品をClaudeが選んで、専用の画面に組み立てます。'), wishBox(), examples(), claudeLine(),
-        h('div', { 'class': 'links' }, btn('バックアップから戻す', pickBackup, 'link'), local && btn('スマホで使う', function () { go({ name: 'phone' }); }, 'link')));
+        h('div', { 'class': 'links' }, btn('バックアップから戻す', pickBackup, 'link'), /Android/.test(navigator.userAgent) && btn('スマホのアプリとつなぐ', function () { go({ name: 'pair' }); }, 'link'), local && btn('スマホで使う', function () { go({ name: 'phone' }); }, 'link')));
       return h('main', {}, h('header', { 'class': 'hometop' }, h('div', {}, h('small', {}, (d.getMonth() + 1) + '月' + d.getDate() + '日（' + '日月火水木金土'[d.getDay()] + '）'), h('h1', {}, '今日の抱負')), h('button', { type: 'button', 'class': 'ico', 'aria-label': 'メニュー', onclick: homeMenu }, '⋯')),
         j && h('button', { type: 'button', 'class': 'pend' + (busy() ? ' busy' : ''), onclick: function () { if (j.step === 'done') showJob(); else go({ name: 'wait' }); } }, h('b', {}, j.step === 'done' ? '画面ができました。見てみる' : j.step === 'failed' ? '画面を作れませんでした' : 'Claudeが画面を作っています'), h('span', {}, '「' + (j.order.ask || j.order.wish) + '」')),
         S.items.map(function (it) {
@@ -182,6 +191,15 @@ var App = (function () {
         local && btn('別のアカウントでログインし直す', login, 'link wide')];
       return [bar1('Claudeとのつなぎ'), h('main', { 'class': 'waitv' }, body)];
     },
+    pair: function () {
+      var p = view.data;
+      if (!p) { Link.call('POST', 'pair', {}).then(function (r) { view.data = r; draw(); }, function (e) { view.data = { error: e.code === 'none' ? 'PCの「抱負」が前の版のままです。一度終わらせて、開き直してください。' : e.message + '。' }; draw(); }); return [bar1('アプリとつなぐ'), h('main', { 'class': 'waitv' })]; }
+      return [bar1('アプリとつなぐ'), h('main', { 'class': 'waitv' }, h('h1', {}, 'アプリと同期する'),
+        p.at ? [h('p', { 'class': 'lead' }, 'スマホに入れた「抱負」アプリでも、PCと同じ画面と記録を使えるようにします。'),
+          h('a', { 'class': 'btn main wide tall', href: 'houfu://pair?k=' + p.key + '&at=' + [p.at].concat(/^(127\.|localhost)/.test(location.host) || location.host === p.at ? [] : location.host).join(',') }, 'アプリを開いてつなぐ'),
+          h('ul', { 'class': 'note' }, h('li', {}, 'アプリは1.1以上が要ります。押しても開かない時は、先にアプリを入れてください。'), h('li', {}, '同期するのは、PCと同じWi-Fiにいて、PCで「抱負」が動いている間です。離れている間の記録は、次につながった時に合わせます。'))]
+          : h('div', { 'class': 'fail', role: 'alert' }, h('b', {}, p.error || 'つなげませんでした。')))];
+    },
     phone: function () {
       var p = view.data;
       function set(b, msg) { Link.call('POST', 'phone', b).then(function (r) { view.data = r; draw(); if (msg) toast(msg); }, function (e) { toast(e.message); }); }
@@ -189,7 +207,7 @@ var App = (function () {
       return [bar1('スマホで使う'), h('main', { 'class': 'waitv' }, h('h1', {}, p.on && p.qr ? 'スマホのカメラで読み取る' : 'スマホからも開けます'),
         p.error && h('div', { 'class': 'fail', role: 'alert' }, h('b', {}, p.error)),
         p.on && p.qr ? [h('div', { 'class': 'qr' }, h('svg', { viewBox: '0 0 ' + p.qr.size + ' ' + p.qr.size, role: 'img', 'aria-label': 'スマホで開くためのQRコード' }, h('path', { d: p.qr.d }))),
-          h('ul', { 'class': 'note' }, h('li', {}, 'スマホを、このPCと同じWi-Fiにつないでください。'), h('li', {}, '開いたら「ホーム画面に追加」しておくと、次からすぐ使えます。'), h('li', {}, 'PCでこのアプリが動いている間だけ使えます。'), h('li', {}, 'このQRコードを読み取った人は、抱負と記録を見たり書きかえたりできます。家族以外には見せないでください。'), h('li', {}, '開けない時は、Windowsのファイアウォールで Node.js を許可してください。Wi-Fiが「パブリック」になっているPCでは、「パブリック」の方にも許可が要ります。')),
+          h('ul', { 'class': 'note' }, h('li', {}, 'スマホを、このPCと同じWi-Fiにつないでください。'), h('li', {}, '開いたら「ホーム画面に追加」しておくと、次からすぐ使えます。'), h('li', {}, 'Androidのアプリを入れてあるなら、開いた画面のメニューの「スマホのアプリとつなぐ」で、アプリとも同期できます。'), h('li', {}, 'PCでこのアプリが動いている間だけ使えます。'), h('li', {}, 'このQRコードを読み取った人は、抱負と記録を見たり書きかえたりできます。家族以外には見せないでください。'), h('li', {}, '開けない時は、Windowsのファイアウォールで Node.js を許可してください。Wi-Fiが「パブリック」になっているPCでは、「パブリック」の方にも許可が要ります。')),
           h('div', { 'class': 'links' }, btn('QRコードを作り直す', function () { ask('QRコードを作り直しますか？', 'これまでに読み取ったスマホは使えなくなります。もう一度読み取ってください。', '作り直す', function () { set({ renew: true }, '作り直しました'); }); }, 'link'), btn('スマホから使うのをやめる', function () { set({ on: false }, 'スマホからは開けなくなりました'); }, 'link warn'))]
           : [h('p', { 'class': 'lead' }, '同じWi-Fiにいる間、スマホやタブレットでも同じ画面と記録を使えます。今はこのPCからしか開けません。'), btn(p.on ? 'もう一度ためす' : 'スマホから使えるようにする', function () { set({ on: true }); }, 'main wide tall')])];
     },
@@ -223,11 +241,12 @@ var App = (function () {
       }), it.spec.parts.length < Core.MAX_PARTS ? btn('＋ 部品を足す', function () { go({ name: 'shelf', id: it.id }); }, 'main wide tall') : h('p', { 'class': 'cap' }, '部品は' + Core.MAX_PARTS + '個までです。')));
     },
     shelf: function () {
-      var it = item(view.id);
+      var it = item(view.id); if (!it) return V.home();
       return h('div', { 'class': 'c-' + it.spec.color }, bar1('部品を足す'), h('main', {}, Object.keys(Core.SCHEMA).map(function (k) { var s = Core.SCHEMA[k]; return h('button', { type: 'button', 'class': 'pv', onclick: function () { swap({ name: 'edit', id: it.id, type: k }); } }, h('span', { 'aria-hidden': 'true' }, s.icon), h('div', {}, h('b', {}, s.name), h('small', {}, s.desc.replace(/。?[^。]*中身も書く$/, '')))); })));
     },
     edit: function () {
-      var it = item(view.id), p = view.part ? it.spec.parts.filter(function (q) { return q.id === view.part; })[0] : null, type = p ? p.type : view.type, sc = Core.SCHEMA[type];
+      var it = item(view.id), p = it && view.part ? it.spec.parts.filter(function (q) { return q.id === view.part; })[0] : null; if (!it || view.part && !p) return V.home();
+      var type = p ? p.type : view.type, sc = Core.SCHEMA[type];
       if (!view.form) view.form = { title: p ? p.title : sc.name, cfg: p ? JSON.parse(JSON.stringify(p.cfg)) : Core.fields(sc.cfg, {}, today()), text: {} };
       var F = view.form, targets = it.spec.parts.filter(function (q) { return Core.FEEDABLE[q.type] && q !== p; });
       return h('div', { 'class': 'c-' + it.spec.color }, bar1(p ? '部品を直す' : sc.name), h('main', { 'class': 'form' }, h('label', {}, h('span', {}, '名前'), h('input', { type: 'text', value: F.title, maxlength: 24, oninput: function (e) { F.title = e.target.value; } })),
@@ -363,7 +382,7 @@ var App = (function () {
   }
   function accept() {
     var it, t = today();
-    if (view.fix) { it = item(view.fix); Core.applySpec(it, view.spec, t); it.snooze = Core.addDays(t, 4); }
+    if (view.fix && item(view.fix)) { it = item(view.fix); Core.applySpec(it, view.spec, t); it.snooze = Core.addDays(t, 4); }
     else { var id = 'i' + Date.now().toString(36); while (item(id)) id += 'x'; it = Core.newItem(view.spec, view.wish, view.answers, t, id); S.items.unshift(it); }
     clear('refine'); save(); leave(); stack = [{ v: { name: 'home' }, y: 0 }]; swap({ name: 'item', id: it.id });
   }
@@ -396,9 +415,9 @@ var App = (function () {
     openSheet([h('div', { 'class': 'form' }, h('label', {}, h('span', {}, '名前'), a), h('label', {}, h('span', {}, '期限（なくてもよい）'), b), h('div', { 'class': 'lab' }, h('span', {}, '色'), box)), h('div', { 'class': 'row' }, btn('閉じる', closeSheet, 'soft'), btn('保存する', function () { var s = Core.str(a.value, 24); if (!s) return toast('名前を書いてください'); it.spec.title = s; it.spec.deadline = Core.isYmd(b.value) ? b.value : ''; it.spec.color = col; closeSheet(); save(); draw(); }, 'main grow'))]);
   }
   function homeMenu() {
-    menu([local && ['スマホで使う', function () { go({ name: 'phone' }); }], ['Claudeとのつなぎ', function () { go({ name: 'connect' }); checkClaude(true); }],
+    menu([/Android/.test(navigator.userAgent) && ['スマホのアプリとつなぐ', function () { go({ name: 'pair' }); }], local && ['スマホで使う', function () { go({ name: 'phone' }); }], ['Claudeとのつなぎ', function () { go({ name: 'connect' }); checkClaude(true); }],
       ['バックアップを書き出す', function () { Link.saveFile('抱負バックアップ-' + today() + '.json', JSON.stringify(S)); }], ['バックアップから戻す', pickBackup], ['このアプリについて', function () {
-        openSheet([h('h2', {}, '抱負 ' + version), h('ul', { 'class': 'note' }, h('li', {}, '記録は、PCのこのアプリの data フォルダーにだけ保存します。日ごとの控えも14日分残します。'), h('li', {}, 'Claudeに頼む時は、抱負と質問の答え、今の画面、進みぐあい（数と日数）を送ります。日記や感想の文は送りません。'), h('li', {}, '画面づくりには、PCのClaude Codeのログインを使います。このアプリは、パスワードやメールアドレスを読みません。'), h('li', {}, '体やお金の大事な判断は、専門の人に確かめてください。')), btn('閉じる', closeSheet, 'soft wide')]);
+        openSheet([h('h2', {}, '抱負 ' + version), h('ul', { 'class': 'note' }, h('li', {}, '記録は、PCのこのアプリの data フォルダーに保存します。日ごとの控えも14日分残します。つないだスマホのアプリにも、同じ記録が入ります。'), h('li', {}, 'Claudeに頼む時は、抱負と質問の答え、今の画面、進みぐあい（数と日数）を送ります。日記や感想の文は送りません。'), h('li', {}, '画面づくりには、PCのClaude Codeのログインを使います。このアプリは、パスワードやメールアドレスを読みません。'), h('li', {}, '体やお金の大事な判断は、専門の人に確かめてください。')), btn('閉じる', closeSheet, 'soft wide')]);
       }]]);
   }
   function pickBackup() { Link.openFile(restore, function () { toast('このファイルは読めませんでした'); }); }
@@ -447,8 +466,10 @@ var App = (function () {
   }
   function init() {
     root = document.getElementById('app'); last = today();
+    // 新しい版に入れ替えたあと、前の版のサーバーがまだ動いている（merge.js を知らない）
+    if (typeof Merge === 'undefined') { view = { name: 'door', title: '新しい版になりました', text: 'PCの「抱負」を一度終わらせて、開き直してください。記録はそのまま残ります。' }; draw(); return; }
     Link.enter().then(function () { return Link.call('GET', 'start'); }).then(function (r) {
-      S = Core.cleanState(r.state, last); rev = r.rev; job = r.job; local = r.local; version = r.version;
+      S = Core.cleanState(r.state, last); base = Merge.copy(S); rev = r.rev; job = r.job; local = r.local; version = r.version;
       view = { name: 'home' }; fresh = true; draw(); awake(); guardBack();
       if (r.notice) toast(r.notice);
       checkClaude();

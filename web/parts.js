@@ -200,7 +200,7 @@ var Parts = {
       x.act(function () { d.entries.push({ t: x.today, q: Core.str(q, 60), a: a }); x.clear(p.id + ':t'); }, '残しました');
     }, 'main wide'),
     (u.all ? list : list.slice(0, 2)).map(function (e) {
-      return h('div', { 'class': 'entry' }, h('small', {}, md(e.t) + '　' + e.q), h('p', {}, e.a), u.all && btn('消す', function () { x.ask('この記録を消しますか？', '消すと元に戻せません。', '消す', function () { x.act(function () { d.entries.splice(d.entries.indexOf(e), 1); }, '消しました', true); }); }, 'link'));
+      return h('div', { 'class': 'entry' }, h('small', {}, md(e.t) + '　' + e.q), h('p', {}, e.a), u.all && btn('消す', function () { x.ask('この記録を消しますか？', '消すと元に戻せません。', '消す', function () { x.act(function () { d.entries = d.entries.filter(function (y) { return y !== e; }); }, '消しました', true); }); }, 'link'));
     }),
     list.length > 0 && btn(u.all ? '閉じる' : 'これまでの' + list.length + '件を見る', function () { u.all = !u.all; x.draw(); }, 'link')];
   },
@@ -223,7 +223,7 @@ var Parts = {
       }, 'main grow'))) : btn('1つ足す', function () { u.add = true; x.draw(); }, 'main wide'),
       (u.all ? list : list.slice(0, 3)).map(function (e) {
         return h('div', { 'class': 'entry' }, h('small', {}, md(e.t) + (e.stars ? '　' + '★★★★★'.slice(0, e.stars) : '')), h('p', {}, e.name), e.note && h('small', {}, e.note),
-          u.all && btn('消す', function () { x.ask('「' + e.name + '」を消しますか？', '消すと元に戻せません。', '消す', function () { x.act(function () { d.items.splice(d.items.indexOf(e), 1); }, '消しました', true); }); }, 'link'));
+          u.all && btn('消す', function () { x.ask('「' + e.name + '」を消しますか？', '消すと元に戻せません。', '消す', function () { x.act(function () { d.items = d.items.filter(function (y) { return y !== e; }); }, '消しました', true); }); }, 'link'));
       }), n > 0 && btn(u.all ? '閉じる' : '全部見る', function () { u.all = !u.all; x.draw(); }, 'link')];
   },
   budget: function (p, d, x) {
