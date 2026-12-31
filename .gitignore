@@ -1,0 +1,10 @@
+# 抱負と記録、スマホ用の合言葉
+/data/
+# 署名の鍵
+key/
+*.p12
+*.jks
+*.keystore
+password.txt
+*.apk
+node_modules/
