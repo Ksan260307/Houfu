@@ -92,7 +92,7 @@ function createApp({ dir, claude = new Claude(), lan = lanAddress }) {
     'GET /api/sync': (_b, q) => sync(q.get('rev')),
     'PUT /api/state': b => {
       let ok;
-      try { ok = store.save(b.state, b.rev); } catch (e) { throw e.code ? e : new HttpError(400, 'bad', '保存できない形のデータです。'); }
+      try { ok = store.save(b.state, b.rev, String(b.by || '').slice(0, 40)); } catch (e) { throw e.code ? e : new HttpError(400, 'bad', '保存できない形のデータです。'); }
       if (!ok) throw new HttpError(409, 'conflict', 'ほかの画面で先に変わっていました。', sync());
       store.notice = '';
       return { rev: store.rev };

@@ -55,3 +55,11 @@ Claude に渡すのは、抱負と質問の答え、今の画面、進みぐあ�
 | `web/core.js` | 部品の種類と決まり、進みぐあいの計算 |
 | `web/parts.js`・`app.js`・`local.js` | 部品の見た目、画面の流れ、Claude を使わないひな形 |
 | `android` | 最初の Android 版（1.0） |
+
+## テスト
+
+```powershell
+npm test
+```
+
+にせの Claude を使うので、ログインも利用枠も要りません。画面のテストは [jsdom](https://github.com/jsdom/jsdom) がある時だけ走ります（`npm install --no-save jsdom`）。

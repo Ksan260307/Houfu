@@ -1,6 +1,7 @@
 /* 画面の移り変わりと保存。記録は PC のサーバーに預け、画面づくりもサーバーを通して Claude に頼む */
 var App = (function () {
   'use strict';
+  var ME = Math.random().toString(36).slice(2) + Date.now().toString(36);  // この画面の名札。だれの保存かをサーバーが見分ける
   var S, rev = '', dirty = false, saving = false, waiting = [], job = null, jobNo = 0, starting = false, quit = false, claude = null, local = false, version = '';
   var root, view = { name: 'home' }, stack = [], drafts = {}, ui = {}, toastT, last = '', fresh = false, sheet = null, stale = false, audio = null, syncT;
   var EX = ['英語で道案内できるようになる', '30万円ためる', '週3回体を動かす', '寝る前のスマホをやめる', 'おばあちゃんに毎週電話する', '自分の本を1冊書く'];
@@ -11,7 +12,7 @@ var App = (function () {
   function push() {
     if (saving || !dirty) return;
     saving = true; dirty = false;
-    Link.call('PUT', 'state', { state: S, rev: rev }).then(function (r) { saving = false; rev = r.rev; net(''); if (dirty) push(); else flush(); }, function (e) {
+    Link.call('PUT', 'state', { state: S, rev: rev, by: ME }).then(function (r) { saving = false; rev = r.rev; net(''); if (dirty) push(); else flush(); }, function (e) {
       saving = false;
       if (e.code === 'conflict') { dirty = false; flush(); adopt(e.data); toast('ほかの画面で先に変わっていたので、読み込み直しました。もう一度お願いします'); return; }
       dirty = true; net(e.message + '。つながったら保存します'); setTimeout(push, 3000);
@@ -188,7 +189,7 @@ var App = (function () {
       return [bar1('スマホで使う'), h('main', { 'class': 'waitv' }, h('h1', {}, p.on && p.qr ? 'スマホのカメラで読み取る' : 'スマホからも開けます'),
         p.error && h('div', { 'class': 'fail', role: 'alert' }, h('b', {}, p.error)),
         p.on && p.qr ? [h('div', { 'class': 'qr' }, h('svg', { viewBox: '0 0 ' + p.qr.size + ' ' + p.qr.size, role: 'img', 'aria-label': 'スマホで開くためのQRコード' }, h('path', { d: p.qr.d }))),
-          h('ul', { 'class': 'note' }, h('li', {}, 'スマホを、このPCと同じWi-Fiにつないでください。'), h('li', {}, '開いたら「ホーム画面に追加」しておくと、次からすぐ使えます。'), h('li', {}, 'PCでこのアプリが動いている間だけ使えます。'), h('li', {}, 'このQRコードを読み取った人は、抱負と記録を見たり書きかえたりできます。家族以外には見せないでください。'), h('li', {}, '開けない時は、Windowsのファイアウォールで Node.js の「プライベート」を許可してください。')),
+          h('ul', { 'class': 'note' }, h('li', {}, 'スマホを、このPCと同じWi-Fiにつないでください。'), h('li', {}, '開いたら「ホーム画面に追加」しておくと、次からすぐ使えます。'), h('li', {}, 'PCでこのアプリが動いている間だけ使えます。'), h('li', {}, 'このQRコードを読み取った人は、抱負と記録を見たり書きかえたりできます。家族以外には見せないでください。'), h('li', {}, '開けない時は、Windowsのファイアウォールで Node.js を許可してください。Wi-Fiが「パブリック」になっているPCでは、「パブリック」の方にも許可が要ります。')),
           h('div', { 'class': 'links' }, btn('QRコードを作り直す', function () { ask('QRコードを作り直しますか？', 'これまでに読み取ったスマホは使えなくなります。もう一度読み取ってください。', '作り直す', function () { set({ renew: true }, '作り直しました'); }); }, 'link'), btn('スマホから使うのをやめる', function () { set({ on: false }, 'スマホからは開けなくなりました'); }, 'link warn'))]
           : [h('p', { 'class': 'lead' }, '同じWi-Fiにいる間、スマホやタブレットでも同じ画面と記録を使えます。今はこのPCからしか開けません。'), btn(p.on ? 'もう一度ためす' : 'スマホから使えるようにする', function () { set({ on: true }); }, 'main wide tall')])];
     },

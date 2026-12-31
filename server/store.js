@@ -27,6 +27,7 @@ class Store {
     this.old = path.join(dir, 'houfu.bak.json');
     fs.mkdirSync(dir, { recursive: true });
     this.notice = '';
+    this.by = this.before = '';                                      // 最後に保存した画面と、その画面が持っていた版
     this.load();
   }
   load() {
@@ -44,11 +45,14 @@ class Store {
   }
   set(state) { this.state = state; this.text = JSON.stringify(state); this.rev = mark(this.text); }
 
-  /** 画面が持っている版（rev）が今の版と同じ時だけ書く。違えば false */
-  save(raw, rev) {
-    const state = Core.cleanState(raw, today()), text = JSON.stringify(state);
-    if (mark(text) === this.rev) return true;                        // 返事だけ届かなかった保存の、やり直し
-    if (rev !== this.rev) return false;
+  /** 画面が持っている版（rev）が今の版と同じ時だけ書く。違えば false。
+      by は画面ごとの名札。返事だけ届かなかった保存のやり直しと、ほかの画面がたまたま同じ操作をした保存とを見分ける */
+  save(raw, rev, by = '') {
+    const state = Core.cleanState(raw, today()), text = JSON.stringify(state), same = mark(text) === this.rev;
+    const again = by && by === this.by && rev === this.before;             // 前の保存の返事を受け取っていない画面から
+    if (rev !== this.rev && !again && !(same && !this.by)) return false;
+    Object.assign(this, { by, before: rev });
+    if (same) return true;
     if (fs.existsSync(this.file)) { this.daily(); fs.copyFileSync(this.file, this.old); }
     writeFile(this.file, text);
     this.set(state);

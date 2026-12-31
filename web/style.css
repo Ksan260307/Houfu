@@ -181,6 +181,7 @@ ul, ol { list-style: none; padding: 0; }
 .clock { text-align: center; font-size: 52px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .half .clock { font-size: 38px; }
 .nav { margin-top: 8px; }
+.nav b { white-space: nowrap; }
 .nav .link { width: 48px; font-size: 22px; }
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
 .wd { font-size: 12px; color: var(--ink2); }

@@ -40,17 +40,22 @@ class FakeClaude {
     return r.spec;
   }
 }
+/** 途中で失敗したテストが開けたままにしたものを閉じる。残っていると、テスト全体が終わらない */
+const alive = new Set();
+const closeAll = async () => { for (const x of [...alive].reverse()) await x.close(); };
 /** にせの Claude と、空の保存場所でサーバーを立てる */
 async function serve({ replies = [], state, dir, lan = async () => '' } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'houfu-test-')), claude = new FakeClaude(replies, state);
   const data = dir || path.join(tmp, 'data'), app = createApp({ dir: data, claude, lan }), port = await app.listen(0), base = 'http://127.0.0.1:' + port;
-  return {
+  const s = {
     app, claude, port, base, data,
     async call(method, p, body, headers = {}) {
       const r = await fetch(base + p, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
       return { status: r.status, headers: r.headers, body: await r.json().catch(() => null) };
     },
-    async close() { await app.close(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    async close() { if (!alive.delete(s)) return; await app.close(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
   };
+  alive.add(s);
+  return s;
 }
-module.exports = { serve, until, sleep, good, cards };
+module.exports = { serve, alive, closeAll, until, sleep, good, cards };

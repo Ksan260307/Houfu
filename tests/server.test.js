@@ -96,6 +96,18 @@ test('使えない時は頼まずに、つなぎ方へ案内する', async () =>
   } finally { await s.close(); }
 });
 
+test('2つの画面が同じ操作をしても、片方を送り直しと取り違えない', async () => {
+  const s = await serve(), put = (rev, by, ...ids) => s.call('PUT', '/api/state', { rev, by, state: { items: ids.map(id => Core.newItem(Core.cleanSpec(good(), TODAY).spec, id, [], TODAY, id)) } });
+  try {
+    const r0 = (await s.call('GET', '/api/start')).body.rev, r1 = (await put(r0, 'pc', 'a')).body.rev;
+    assert.equal((await put(r0, 'phone', 'a')).status, 409, '中身が同じでも、別の画面からなら読み込み直す');
+    assert.equal((await put(r0, 'pc', 'a')).body.rev, r1, '返事が届かなかった保存のやり直し');
+    const r2 = await put(r0, 'pc', 'a', 'b'); assert.equal(r2.status, 200, '返事が届かないうちに進んだ分も、同じ画面からなら受け取る');
+    assert.equal((await put(r2.body.rev, 'phone', 'a', 'b', 'c')).status, 200);
+    assert.equal((await put(r0, 'pc', 'a')).status, 409, 'ほかの画面が先に変えた後は受け取らない');
+  } finally { await s.close(); }
+});
+
 test('保存は版が合う時だけ。壊れたら1つ前から戻す', async () => {
   const s = await serve();
   const it = id => Core.newItem(Core.cleanSpec(good(), TODAY).spec, id, [], TODAY, id);
