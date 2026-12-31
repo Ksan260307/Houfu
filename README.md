@@ -13,7 +13,7 @@
 npm start
 ```
 
-<http://127.0.0.1:5311/> が開きます。番号は `node server/start.js --port 5400` か環境変数 `PORT` で変えられます。
+<http://127.0.0.1:5316/> が開きます。番号は `node server/start.js --port 5400` か環境変数 `PORT` で変えられます。
 
 ## Claude とのつなぎ
 

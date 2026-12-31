@@ -1,4 +1,4 @@
-/* 起動: node server/start.js [--port 5311] [--data フォルダー] [--open] */
+/* 起動: node server/start.js [--port 5316] [--data フォルダー] [--open] */
 'use strict';
 const path = require('node:path');
 const { parseArgs } = require('node:util');
@@ -6,7 +6,7 @@ const { spawn } = require('node:child_process');
 const { createApp } = require('./app.js');
 
 const { values: arg } = parseArgs({ options: { port: { type: 'string' }, data: { type: 'string' }, open: { type: 'boolean' } } });
-const port = Number(arg.port || process.env.PORT || 5311);
+const port = Number(arg.port || process.env.PORT || 5316);
 const app = createApp({ dir: path.resolve(arg.data || process.env.HOUFU_DATA || path.join(__dirname, '..', 'data')) });
 
 app.listen(port).then(p => {
