@@ -1,0 +1,12 @@
+{
+  "name": "houfu",
+  "version": "2.0.0",
+  "private": true,
+  "description": "新年の抱負ごとに、Claude が専用の画面を組み立てるアプリ",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/start.js --open",
+    "test": "node --test"
+  }
+}
