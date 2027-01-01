@@ -21,7 +21,7 @@ from pathlib import Path
 NAME = 'houfu'
 HOME = Path(__file__).resolve().parent
 APP, NEAR = HOME / 'app', HOME.parent.parent
-KEYS = Path(os.environ.get('APK_KEYS') or (Path(HOME.anchor) if os.name == 'nt' else Path.home()) / 'AndroidKeys') / NAME
+KEYS = Path(os.environ.get('APK_KEYS') or (Path(HOME.anchor) / 'git' if os.name == 'nt' else Path.home()) / 'AndroidKeys') / NAME
 
 
 def assets(to: Path) -> None:
